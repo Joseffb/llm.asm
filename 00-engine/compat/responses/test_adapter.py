@@ -194,6 +194,19 @@ class AdapterTests(unittest.TestCase):
         call, = json.load(measure("1.23456789"))["output"]
         self.assertEqual(call["arguments"], '{"value":1.23456789}')
 
+    def test_numeric_enum_uses_emitted_decimal_value(self):
+        def propose(member, number):
+            tool = {"type": "function", "name": "measure", "parameters": {
+                "type": "object", "properties": {"n": {"type": "number", "enum": [member]}},
+                "required": ["n"]}}
+            self.frames(CALL_PREFIX + '{"name":"measure","arguments":{"n":' + number + '}}')
+            return self.post(tools=[tool])
+        self.assertEqual(propose(99999999999999991611392, "1e23").status, 502)
+        for member, number in ((10**23, "1e23"), (2.0, "2"), (3, "3.0")):
+            with self.subTest(member=member, number=number):
+                self.assertEqual(propose(member, number).status, 200)
+        self.assertEqual(propose(True, "1").status, 502)
+
     def test_request_intake_deadline(self):
         self.facade.request_timeout = .2
         # A single unfinished request must release its socket without entering inference.

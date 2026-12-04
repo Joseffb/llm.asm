@@ -83,14 +83,19 @@ def check_schema(s, depth=0):
         check_schema(s["items"], depth + 1)
 
 
+def same_enum_member(value, member):
+    if type(value) in (int, float) and type(member) in (int, float):
+        return Decimal(str(value)) == Decimal(str(member))
+    return type(value) is type(member) and value == member
+
+
 def matches(value, s):
     t = s.get("type")
     if t:
         integral = t == "integer" and type(value) is float and value.is_integer()
         if not (isinstance(value, TYPES[t]) or integral) or (type(value) is bool and t in ("number", "integer")):
             return False
-    if "enum" in s and not any(value == enum and (type(value) is bool) == (type(enum) is bool)
-                               for enum in s["enum"]):
+    if "enum" in s and not any(same_enum_member(value, member) for member in s["enum"]):
         return False
     if isinstance(value, dict):
         props = s.get("properties", {})
