@@ -2,6 +2,7 @@
 import contextlib
 import http.client
 import json
+import socket
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -180,6 +181,29 @@ class AdapterTests(unittest.TestCase):
                       {"name": "weather", "arguments": {"city": "Paris", "extra": True}}):
             self.frames(CALL_PREFIX + json.dumps(value))
             self.assertEqual(self.post(tools=[TOOL]).status, 502)
+
+    def test_tool_argument_decimal_precision(self):
+        tool = {"type": "function", "name": "measure", "parameters": {
+            "type": "object", "properties": {"value": {"type": "number"}}, "required": ["value"]}}
+        def measure(number):
+            self.frames(CALL_PREFIX + '{"name":"measure","arguments":{"value":' + number + '}}')
+            return self.post(tools=[tool])
+        for number in ("1e-400", "1.234567890123456789"):
+            with self.subTest(number=number):
+                self.assertEqual(measure(number).status, 502)
+        call, = json.load(measure("1.23456789"))["output"]
+        self.assertEqual(call["arguments"], '{"value":1.23456789}')
+
+    def test_request_intake_deadline(self):
+        self.facade.request_timeout = .2
+        # A single unfinished request must release its socket without entering inference.
+        for partial in (b"POST /v1/responses HTTP/1.1\r\nContent-Type: ",
+                        b"POST /v1/responses HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 128\r\n\r\n{"):
+            with socket.create_connection(self.facade.server_address, timeout=1) as conn:
+                conn.sendall(partial)
+                self.assertEqual(conn.recv(1), b"")
+        self.assertFalse(self.backend.requests)
+        self.assertEqual(self.post().status, 200)
 
     def test_disconnect_cancels_stalled_generation(self):
         closed = threading.Event()

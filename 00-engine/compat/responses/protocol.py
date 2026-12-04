@@ -1,5 +1,6 @@
 """Bounded translation between Responses input and llm.asm's string-only chat."""
 import json
+from decimal import Decimal, InvalidOperation
 import math
 import re
 
@@ -39,6 +40,12 @@ def parse(value):
         n = float(value)
         if not math.isfinite(n):
             raise ValueError("invalid JSON number")
+        # The argument string later emitted to the caller must keep the original JSON numeric value.
+        try:
+            if Decimal(value) != Decimal(str(n)):
+                raise ValueError("JSON number loses decimal precision")
+        except InvalidOperation as exc:
+            raise ValueError("JSON number exceeds supported range") from exc
         return n
 
     obj = json.loads(value, object_pairs_hook=unique, parse_float=number, parse_constant=number)

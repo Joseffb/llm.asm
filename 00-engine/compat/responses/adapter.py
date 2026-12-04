@@ -196,6 +196,25 @@ def upstream(host, port, seconds, peer):
 class Handler(BaseHTTPRequestHandler):
     timeout = 15
 
+    def handle(self):
+        # Cover both header parsing in the stdlib and our bounded body read with one deadline.
+        self.intake_deadline = time.monotonic() + self.server.request_timeout
+
+        def expire():
+            with contextlib.suppress(OSError):
+                self.connection.shutdown(socket.SHUT_RDWR)
+
+        self.intake_timer = threading.Timer(self.server.request_timeout, expire)
+        self.intake_timer.start()
+        try:
+            super().handle()
+        except OSError:
+            if time.monotonic() < self.intake_deadline:
+                raise
+        finally:
+            self.intake_timer.cancel()
+            self.intake_timer.join()
+
     def log_message(self, *args):
         pass  # Inputs, arbitrary URL paths and authentication stay out of logs.
 
@@ -242,6 +261,9 @@ class Handler(BaseHTTPRequestHandler):
         streaming = False
         try:
             req = self.read_request()
+            self.intake_timer.cancel()
+            self.intake_timer.join()
+            require(time.monotonic() < self.intake_deadline, "Request intake timed out", 408)
             body, schemas, forced = prepare(req, self.server.model)
             response = Response(req, self.sse if req.get("stream") else lambda event: None, schemas, forced)
             with upstream(self.server.upstream_host, self.server.upstream_port,
@@ -292,6 +314,7 @@ def local_ipv4(host):
 
 class Facade(ThreadingMixIn, HTTPServer):
     daemon_threads = True
+    request_timeout = 15
 
     def __init__(self, port, upstream_port, model, upstream_host="127.0.0.1", generation_timeout=300):
         self.upstream_host = local_ipv4(upstream_host)
